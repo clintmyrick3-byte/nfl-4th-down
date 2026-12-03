@@ -1,0 +1,419 @@
+>>>markdown
+# NFL Play-by-Play: a semantic model
+
+**Clint Myrick · MSBA 604**
+
+- **Dataset:** NFL play-by-play data from the **nflverse** project (open-source NFL data): https://github.com/nflverse/nflverse-data/releases/tag/pbp
+- **My Parquet file:** https://raw.githubusercontent.com/clintmyrick3-byte/nfl-data/main/data/nfl_plays_2020_2024.parquet (stored in this repo's `data/` folder)
+- **One row means:** one play in an NFL game (pass, run, punt, kickoff, field goal, etc.), 2020 through 2024 seasons, playoffs included.
+- **Focus of this notebook:** offense. Most of the model only looks at **scrimmage plays** (passes and runs), because that's where an offense actually moves the ball.
+
+>>>markdown
+## Before refactoring
+
+Plain queries against the raw table, with every calculation typed out in full.
+
+>>>malloy
+source: raw_plays is duckdb.table('https://raw.githubusercontent.com/clintmyrick3-byte/nfl-data/main/data/nfl_plays_2020_2024.parquet')
+
+>>>markdown
+**Q1. Which offenses were the most efficient?**
+
+>>>malloy
+run: raw_plays -> {
+  where: play_type = 'pass' or play_type = 'run'
+  group_by: posteam
+  aggregate:
+    plays is count()
+    yards_per_play is yards_gained.avg()
+    epa_per_play is epa.avg()
+    success_rate is success.avg()
+  order_by: epa_per_play desc
+  limit: 10
+}
+
+>>>markdown
+**Q2. Is the league passing more or less each season?**
+
+>>>malloy
+run: raw_plays -> {
+  where: play_type = 'pass' or play_type = 'run'
+  group_by: season
+  aggregate:
+    plays is count()
+    pass_plays is count() { where: play_type = 'pass' }
+    pass_rate is count() { where: play_type = 'pass' } / count()
+    epa_per_play is epa.avg()
+  order_by: season
+}
+
+>>>markdown
+**Q3. Which offenses finish drives in the red zone?**
+
+>>>malloy
+run: raw_plays -> {
+  where: (play_type = 'pass' or play_type = 'run') and yardline_100 <= 20
+  group_by: posteam
+  aggregate:
+    red_zone_plays is count()
+    red_zone_tds is touchdown.sum()
+    red_zone_td_rate is touchdown.sum() / count()
+  order_by: red_zone_td_rate desc
+  limit: 10
+}
+
+>>>markdown
+**Q4. Which offenses hit the most big plays?** (a pass of 20+ yards or a run of 10+ yards)
+
+>>>malloy
+run: raw_plays -> {
+  where: play_type = 'pass' or play_type = 'run'
+  group_by: posteam
+  aggregate:
+    plays is count()
+    explosive_plays is count() { where: (play_type = 'pass' and yards_gained >= 20) or (play_type = 'run' and yards_gained >= 10) }
+    explosive_rate is count() { where: (play_type = 'pass' and yards_gained >= 20) or (play_type = 'run' and yards_gained >= 10) } / count()
+  order_by: explosive_rate desc
+  limit: 10
+}
+
+>>>markdown
+**Q5. Does shotgun work better than lining up under center?**
+
+>>>malloy
+run: raw_plays -> {
+  where: play_type = 'pass' or play_type = 'run'
+  group_by: shotgun
+  aggregate:
+    plays is count()
+    epa_per_play is epa.avg()
+    success_rate is success.avg()
+}
+
+>>>markdown
+### Expressions I kept repeating
+
+| Expression | Used in | Becomes |
+|---|---|---|
+| `play_type = 'pass' or play_type = 'run'` | Q1–Q5 | a source-level filter |
+| `epa.avg()` | Q1, Q2, Q5 | `epa_per_play` |
+| `success.avg()` | Q1, Q5 | `success_rate` |
+| `count() { where: play_type = 'pass' }` | Q2 (twice) | `pass_count`, `pass_rate` |
+| the big-play test | Q4 (twice) | `is_explosive`, `explosive_count`, `pct_explosive` |
+| `yardline_100 <= 20` | Q3 | `is_red_zone` |
+| `touchdown.sum() / count()` | Q3 | `red_zone_td_rate` |
+
+>>>markdown
+## Step 1: Measures
+
+A source that keeps only scrimmage plays and names the calculations once.
+
+>>>malloy
+#" NFL scrimmage plays (passes and runs), 2020-2024, from nflverse
+source: plays1 is duckdb.table('https://raw.githubusercontent.com/clintmyrick3-byte/nfl-data/main/data/nfl_plays_2020_2024.parquet') extend {
+  where: play_type = 'pass' or play_type = 'run'
+
+  measure:
+    # number="#,##0"
+    play_count is count()
+    # number="#,##0"
+    total_yards is yards_gained.sum()
+    # number="0.00"
+    yards_per_play is yards_gained.avg()
+    #" Expected points added per play. Above 0 = the play helped the offense score.
+    # number="0.000"
+    epa_per_play is epa.avg()
+    #" Share of plays nflverse marks as a success (positive EPA)
+    # percent
+    success_rate is success.avg()
+    touchdowns is touchdown.sum()
+    pass_count is count() { where: play_type = 'pass' }
+    # percent
+    pass_rate is pass_count / play_count
+    #" Big play = a pass of 20+ yards or a run of 10+ yards
+    explosive_count is count() { where: (play_type = 'pass' and yards_gained >= 20) or (play_type = 'run' and yards_gained >= 10) }
+    # percent
+    pct_explosive is explosive_count / play_count
+}
+
+>>>markdown
+Re-running **Q1** with the new measures:
+
+>>>malloy
+run: plays1 -> {
+  group_by: posteam
+  aggregate: play_count, yards_per_play, epa_per_play, success_rate
+  order_by: epa_per_play desc
+  limit: 10
+}
+
+>>>markdown
+The numbers match Q1 exactly. Buffalo is still #1 at 0.124 EPA per play, with the same 6,018 plays.
+
+>>>markdown
+## Step 2: Dimensions
+
+Adding booleans, buckets and clearer names. The filtered measures now use the `is_` booleans instead of repeating the test.
+
+There's no single-column primary key here (`play_id` repeats across games), so I left `primary_key:` out.
+
+>>>malloy
+#" NFL scrimmage plays (passes and runs), 2020-2024, from nflverse
+source: plays2 is duckdb.table('https://raw.githubusercontent.com/clintmyrick3-byte/nfl-data/main/data/nfl_plays_2020_2024.parquet') extend {
+  where: play_type = 'pass' or play_type = 'run'
+
+  rename:
+    #" Team with the ball
+    offense is posteam
+    #" Team on defense
+    defense is defteam
+
+  dimension:
+    is_pass is play_type = 'pass'
+    #" Big play = a pass of 20+ yards or a run of 10+ yards
+    is_explosive is (play_type = 'pass' and yards_gained >= 20) or (play_type = 'run' and yards_gained >= 10)
+    #" Ball snapped at or inside the opponent's 20-yard line
+    is_red_zone is yardline_100 <= 20
+    formation is pick 'Shotgun' when shotgun = 1 else 'Under center'
+    #" Where the ball was snapped, by yards from the opponent's end zone
+    field_zone is
+      pick '1 Red zone (1-20)' when yardline_100 <= 20
+      pick '2 Opponent side (21-50)' when yardline_100 <= 50
+      pick '3 Own side (51-80)' when yardline_100 <= 80
+      else '4 Backed up (81-99)'
+    season_label is season::string
+
+  measure:
+    # number="#,##0"
+    play_count is count()
+    # number="#,##0"
+    total_yards is yards_gained.sum()
+    # number="0.00"
+    yards_per_play is yards_gained.avg()
+    #" Expected points added per play. Above 0 = the play helped the offense score.
+    # number="0.000"
+    epa_per_play is epa.avg()
+    #" Share of plays nflverse marks as a success (positive EPA)
+    # percent
+    success_rate is success.avg()
+    touchdowns is touchdown.sum()
+    pass_count is count() { where: is_pass }
+    # percent
+    pass_rate is pass_count / play_count
+    explosive_count is count() { where: is_explosive }
+    # percent
+    pct_explosive is explosive_count / play_count
+    red_zone_plays is count() { where: is_red_zone }
+    red_zone_tds is touchdown.sum() { where: is_red_zone }
+    # percent
+    red_zone_td_rate is red_zone_tds / red_zone_plays
+}
+
+>>>markdown
+Re-running **Q3** (red zone) with the dimensions:
+
+>>>malloy
+run: plays2 -> {
+  group_by: offense
+  aggregate: red_zone_plays, red_zone_tds, red_zone_td_rate
+  order_by: red_zone_td_rate desc
+  limit: 10
+}
+
+>>>markdown
+Same result as Q3. Tennessee leads at 22.3% (161 TDs on 722 red-zone plays), so the new dimensions didn't change anything.
+
+>>>markdown
+## Step 3: Views
+
+Small saved views on top of the model. Four of them have chart tags.
+
+>>>malloy
+source: plays is plays2 extend {
+  view:
+    # bar_chart
+    by_offense is {
+      group_by: offense
+      aggregate: epa_per_play
+      order_by: epa_per_play desc
+      limit: 10
+    }
+
+    # line_chart
+    by_season is {
+      group_by: season_label
+      aggregate: pass_rate
+      order_by: season_label
+    }
+
+    # bar_chart
+    by_field_zone is {
+      group_by: field_zone
+      aggregate: epa_per_play
+      order_by: field_zone
+    }
+
+    # bar_chart
+    by_down is {
+      where: down is not null
+      group_by: down
+      aggregate: pass_rate
+      order_by: down
+    }
+
+    by_formation is {
+      group_by: formation
+      aggregate: play_count, epa_per_play, success_rate, pct_explosive
+      order_by: formation
+    }
+
+    #" Team report card: key numbers plus season trend and field position, nested
+    team_report is {
+      group_by: offense
+      aggregate: play_count, epa_per_play, success_rate, pct_explosive, red_zone_td_rate
+      nest: by_season, by_field_zone
+    }
+}
+
+>>>malloy
+run: plays -> by_offense
+
+>>>malloy
+run: plays -> by_season
+
+>>>malloy
+run: plays -> by_field_zone
+
+>>>malloy
+run: plays -> by_down
+
+>>>malloy
+run: plays -> by_formation
+
+>>>markdown
+## Step 4: Nesting
+
+>>>markdown
+**1. Team profile:** the five most efficient offenses, each with its season trend and its shotgun vs under center split.
+
+>>>malloy
+run: plays -> {
+  group_by: offense
+  aggregate: play_count, epa_per_play, success_rate
+  nest: by_season, by_formation
+  order_by: epa_per_play desc
+  limit: 5
+}
+
+>>>markdown
+Buffalo and Kansas City are the top two offenses. Both are much better out of shotgun than under center. Buffalo's pass rate also dropped every year, from 63% in 2020 to 52% in 2024.
+
+>>>markdown
+**2. Refined view inside a nest:** each season's best red-zone offenses, using `by_offense` refined to red-zone plays only.
+
+>>>malloy
+run: plays -> {
+  group_by: season_label
+  aggregate: epa_per_play
+  nest: red_zone_leaders is by_offense + { where: is_red_zone }
+  order_by: season_label
+}
+
+>>>markdown
+The red-zone leaders change a lot from year to year. A different team topped the list almost every season, so red-zone success seems hard to keep up.
+
+>>>markdown
+**3. Dashboard:** league-wide KPIs with four chart tiles.
+
+>>>malloy
+# dashboard
+run: plays -> {
+  aggregate: play_count, epa_per_play, success_rate, pct_explosive
+  nest: by_season, by_field_zone, by_down, by_offense
+}
+
+>>>markdown
+League-wide, the average scrimmage play is worth almost exactly zero EPA, and about 10% of plays are big plays. Teams pass most on 3rd down (76%) and least on 1st down (49%).
+
+>>>markdown
+**4. A view that nests other views:** `team_report` is saved in the source. Here it's run for the Kansas City Chiefs.
+
+>>>malloy
+run: plays -> team_report + { where: offense = 'KC' }
+
+>>>markdown
+Kansas City passed on over 60% of plays every season. Unlike most teams, they were efficient even when backed up deep in their own territory.
+
+>>>markdown
+## Exploring with my model
+
+Two new dimensions for this section. `wind` is blank for dome and closed-roof games, so those get their own group.
+
+>>>malloy
+source: plays_x is plays extend {
+  dimension:
+    #" Wind speed at kickoff, in mph
+    wind_level is
+      pick '0 Dome / no reading' when wind is null
+      pick '1 Calm (0-9 mph)' when wind < 10
+      pick '2 Breezy (10-19 mph)' when wind < 20
+      else '3 Windy (20+ mph)'
+    #" Offense's score minus defense's score before the snap
+    score_state is
+      pick '1 Down 9+' when posteam_score - defteam_score <= -9
+      pick '2 Down 1-8' when posteam_score - defteam_score < 0
+      pick '3 Tied' when posteam_score - defteam_score = 0
+      pick '4 Up 1-8' when posteam_score - defteam_score <= 8
+      else '5 Up 9+'
+}
+
+>>>markdown
+**Question 1: Does wind hurt the passing game?**
+
+>>>malloy
+# bar_chart
+run: plays_x -> {
+  where: is_pass
+  group_by: wind_level
+  aggregate: epa_per_play
+  order_by: wind_level
+}
+
+>>>markdown
+Calm weather is best for passing, and 10-19 mph wind drags pass plays below zero EPA. The surprise was that 20+ mph wind wasn't the worst. There are very few of those games, so that group is probably just a small sample.
+
+>>>markdown
+**Question 2: How much does the score change how often teams pass?**
+
+>>>malloy
+# bar_chart
+run: plays_x -> {
+  group_by: score_state
+  aggregate: pass_rate
+  order_by: score_state
+}
+
+>>>markdown
+Score has a huge effect. Teams down 9+ pass about 69% of the time, but teams up 9+ only pass about 47%. Teams that are ahead run to burn the clock.
+
+>>>markdown
+**Question 3: Who were the most efficient passers?** (at least 1,500 pass plays)
+
+>>>malloy
+# bar_chart
+run: plays -> {
+  where: is_pass and passer_player_name is not null
+  group_by: passer_player_name
+  aggregate: epa_per_play
+  having: play_count >= 1500
+  order_by: epa_per_play desc
+  limit: 10
+}
+
+>>>markdown
+Patrick Mahomes and Josh Allen are clearly the top two passers, which lines up with KC and BUF being the top two offenses. Tom Brady came in third even though he only played the first three of these seasons.
+
+>>>markdown
+## What I learned
+
+Refactoring made the later queries much shorter. Once a measure like `epa_per_play` or a filter like `is_red_zone` was defined once, every new question took only a few lines. Putting the scrimmage-play filter on the source also meant I couldn't forget it in a query.

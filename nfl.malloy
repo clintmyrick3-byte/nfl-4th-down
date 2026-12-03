@@ -1,0 +1,301 @@
+##! experimental { givens access_modifiers }
+##" NFL play-by-play from nflverse, 2020-2024 seasons (playoffs included): offensive efficiency, run/pass mix and 4th-down go-for-it decisions by team and season.
+
+// NFL play-by-play semantic model (nflverse, 2020-2024).
+// Extracted from semantic_model.malloynb. The pre-change copy is model_before.malloy.
+//
+// all_plays    - every play (scrimmage + special teams). The dashboards run on it.
+// plays        - the notebook's model: scrimmage plays only (pass + run).
+// plays_x      - plays plus the exploration dimensions (wind, score state).
+// fourth_downs - 4th-down pass/run plays, with two go-for-it rules scored
+//                by precision, recall and lift.
+//
+// Raw columns: `public` ones can be queried directly; `internal` ones feed
+// the dimensions and measures below but are hidden from queries; every other
+// column in the parquet is private (not visible at all).
+
+#" Every NFL play 2020-2024 (scrimmage and special teams): efficiency, run/pass mix and big plays by team and season.
+#(agent) One row = one play. For offensive efficiency, filter play_type to 'pass' and 'run' (or use the `plays` source); special-teams rows otherwise pull EPA and yards per play around.
+#(agent) Use `offense` / `defense` for teams; the raw posteam/defteam columns are hidden.
+#(agent) Raw columns: season (2020-2024); season_type (REG or POST); week; play_type (pass, run, kickoff, punt, extra_point, field_goal, qb_kneel, qb_spike); down (1-4, empty on kicks); ydstogo (yards to a first down); yardline_100 (yards from the opponent's end zone); qtr (5 = overtime); passer_player_name; rusher_player_name.
+source: all_plays is duckdb.table('docs/nfl_plays.parquet') include {
+  public:
+    season, season_type, `week`, play_type, down, ydstogo, yardline_100, qtr,
+    passer_player_name, rusher_player_name
+  internal:
+    posteam, defteam, yards_gained, epa, success, touchdown, shotgun,
+    wind, posteam_score, defteam_score
+} extend {
+  dimension:
+    #" Team with the ball
+    offense is posteam
+    #" Team on defense
+    defense is defteam
+    #" True for pass plays
+    is_pass is play_type = 'pass'
+    #" True for scrimmage plays (pass or run)
+    is_scrimmage is play_type = 'pass' or play_type = 'run'
+    #" Big play = a pass of 20+ yards or a run of 10+ yards
+    is_explosive is (play_type = 'pass' and yards_gained >= 20) or (play_type = 'run' and yards_gained >= 10)
+    #" Ball snapped at or inside the opponent's 20-yard line
+    is_red_zone is yardline_100 <= 20
+    #" Shotgun or under center
+    formation is pick 'Shotgun' when shotgun = 1 else 'Under center'
+    #" Where the ball was snapped, by yards from the opponent's end zone
+    field_zone is
+      pick '1 Red zone (1-20)' when yardline_100 <= 20
+      pick '2 Opponent side (21-50)' when yardline_100 <= 50
+      pick '3 Own side (51-80)' when yardline_100 <= 80
+      else '4 Backed up (81-99)'
+    #" Season as text, for chart axes
+    season_label is season::string
+    #" Gained the yards to go or scored (approximates a first down; the file has no first_down column)
+    #(agent) Approximation: misses first downs by penalty and counts nothing for special-teams plays. Meaningful on scrimmage plays only.
+    converted is yards_gained >= ydstogo or touchdown = 1
+
+  measure:
+    #" Number of plays
+    # label="Plays" number="#,##0"
+    play_count is count()
+    #" Total yards gained
+    # label="Total yards" number="#,##0"
+    total_yards is yards_gained.sum()
+    #" Average yards gained per play
+    # label="Yards per play" number="0.00"
+    yards_per_play is yards_gained.avg()
+    #" Expected points added per play. Above 0 = the play helped the offense score.
+    # label="EPA per play" number="0.000"
+    epa_per_play is epa.avg()
+    #" Share of plays nflverse marks as a success (positive EPA)
+    # label="Success rate" percent
+    success_rate is success.avg()
+    #" Touchdowns scored
+    # label="Touchdowns" number="#,##0"
+    touchdowns is touchdown.sum()
+    #" Number of pass plays
+    # label="Pass plays" number="#,##0"
+    pass_count is count() { where: is_pass }
+    #" Share of scrimmage plays (pass + run) that were passes
+    # label="Pass rate" percent
+    pass_rate is pass_count / count() { where: is_scrimmage }
+    #" Number of big plays (20+ yard pass, 10+ yard run)
+    # label="Big plays" number="#,##0"
+    explosive_count is count() { where: is_explosive }
+    #" Share of plays that were big plays
+    # label="Big-play rate" percent
+    pct_explosive is explosive_count / play_count
+    #" Plays snapped inside the opponent's 20
+    # label="Red-zone plays" number="#,##0"
+    red_zone_plays is count() { where: is_red_zone }
+    #" Touchdowns on red-zone plays
+    # label="Red-zone TDs" number="#,##0"
+    red_zone_tds is touchdown.sum() { where: is_red_zone }
+    #" Touchdowns per red-zone play
+    # label="Red-zone TD rate" percent
+    red_zone_td_rate is red_zone_tds / red_zone_plays
+
+  view:
+    #" Top 10 offenses by EPA per play
+    # bar_chart
+    by_offense is {
+      group_by: offense
+      aggregate: epa_per_play
+      order_by: epa_per_play desc
+      limit: 10
+    }
+
+    #" Pass rate by season
+    # line_chart
+    by_season is {
+      group_by: season_label
+      aggregate: pass_rate
+      order_by: season_label
+    }
+
+    #" EPA per play by field position
+    # bar_chart
+    by_field_zone is {
+      group_by: field_zone
+      aggregate: epa_per_play
+      order_by: field_zone
+    }
+
+    #" Pass rate by down
+    # bar_chart
+    by_down is {
+      where: down is not null
+      group_by: down
+      aggregate: pass_rate
+      order_by: down
+    }
+
+    #" Shotgun vs under center: volume, efficiency and big plays
+    by_formation is {
+      group_by: formation
+      aggregate: play_count, epa_per_play, success_rate, pct_explosive
+      order_by: formation
+    }
+
+    #" Team report card: key numbers plus season trend and field position, nested
+    team_report is {
+      group_by: offense
+      aggregate: play_count, epa_per_play, success_rate, pct_explosive, red_zone_td_rate
+      nest: by_season, by_field_zone
+    }
+}
+
+#" NFL scrimmage plays (passes and runs) 2020-2024: offensive efficiency, pass rate, big plays, red zone.
+#(agent) One row = one scrimmage play. Prefer epa_per_play for efficiency and pass_rate for run/pass lean.
+source: plays is all_plays extend {
+  where: play_type = 'pass' or play_type = 'run'
+}
+
+#" Scrimmage plays plus game-situation buckets (wind, score margin).
+#(agent) One row = one scrimmage play. Use wind_level and score_state to split efficiency or pass rate by game situation.
+source: plays_x is plays extend {
+  dimension:
+    #" Wind speed at kickoff, in mph
+    wind_level is
+      pick '0 Dome / no reading' when wind is null
+      pick '1 Calm (0-9 mph)' when wind < 10
+      pick '2 Breezy (10-19 mph)' when wind < 20
+      else '3 Windy (20+ mph)'
+    #" Offense's score minus defense's score before the snap
+    score_state is
+      pick '1 Down 9+' when posteam_score - defteam_score <= -9
+      pick '2 Down 1-8' when posteam_score - defteam_score < 0
+      pick '3 Tied' when posteam_score - defteam_score = 0
+      pick '4 Up 1-8' when posteam_score - defteam_score <= 8
+      else '5 Up 9+'
+}
+
+#" 4th-down go-for-it plays (pass or run on 4th down): conversion rate and how well two simple go-for-it rules pick the plays that converted.
+#(agent) One row = one 4th-down pass or run play, i.e. a play where the team went for it (punts and field goals are excluded).
+#(agent) "converted" is approximated as yards_gained >= ydstogo or a touchdown, because the file has no first_down column; first downs by penalty are missed.
+#(agent) The rules are scored only on plays where teams already chose to go for it, so precision and recall describe those attempts, not what would happen if a team followed the rule every time.
+source: fourth_downs is all_plays extend {
+  where: down = 4 and (play_type = 'pass' or play_type = 'run')
+
+  dimension:
+    #" Rule A says go for it: 1 yard or less to go
+    rule_a_go is ydstogo <= 1
+    #" Rule B (short + midfield) says go for it: 2 yards or less to go AND at or past midfield (yardline_100 <= 50). Includes 4th-and-1.
+    #(agent) Rule B is NOT "4th and 2": it includes 4th-and-1 plays and excludes everything in the team's own half. To compare 4th-and-1 with 4th-and-2, group fourth_downs by ydstogo instead of comparing the rule measures.
+    rule_b_short_midfield_go is ydstogo <= 2 and yardline_100 <= 50
+    #" Yards-to-go bucket (numbered so it sorts short to long)
+    distance_bucket is
+      pick '1 To go: 1 yard' when ydstogo <= 1
+      pick '2 To go: 2 yards' when ydstogo = 2
+      pick '3 To go: 3-5 yards' when ydstogo <= 5
+      pick '4 To go: 6-10 yards' when ydstogo <= 10
+      else '5 To go: 11+ yards'
+
+  measure:
+    #" Number of 4th-down go-for-it attempts
+    # label="Attempts" number="#,##0"
+    attempt_count is count()
+    #" Attempts that converted
+    # label="Conversions" number="#,##0"
+    conversion_count is count() { where: converted }
+    #" Share of attempts that converted (the base rate)
+    # label="Conversion rate" percent
+    conversion_rate is conversion_count / attempt_count
+    #" Attempts where Rule A says go
+    # label="Rule A: go calls" number="#,##0"
+    rule_a_go_count is count() { where: rule_a_go }
+    #" Attempts where Rule A says go and the play converted
+    # label="Rule A: correct go calls" number="#,##0"
+    rule_a_hits is count() { where: rule_a_go and converted }
+    #" Rule A precision: share of Rule A go calls that converted
+    # label="Rule A precision" percent
+    rule_a_precision is rule_a_hits / rule_a_go_count
+    #" Rule A recall: share of all conversions that Rule A said to go for
+    # label="Rule A recall" percent
+    rule_a_recall is rule_a_hits / conversion_count
+    #" Rule A lift: Rule A precision divided by the base conversion rate (above 1 = better than going for it at random)
+    # label="Rule A lift" number="0.00"
+    rule_a_lift is rule_a_precision / conversion_rate
+    #" Attempts where Rule B (<=2 yds to go, at/past midfield) says go
+    # label="Rule B: short + midfield go calls" number="#,##0"
+    rule_b_go_count is count() { where: rule_b_short_midfield_go }
+    #" Attempts where Rule B (<=2 yds to go, at/past midfield) says go and the play converted
+    # label="Rule B: short + midfield correct go calls" number="#,##0"
+    rule_b_hits is count() { where: rule_b_short_midfield_go and converted }
+    #" Rule B precision: share of go calls with <=2 yds to go AND at/past midfield that converted. Includes 4th-and-1; not a 4th-and-2 rule.
+    # label="Rule B: short + midfield precision" percent
+    rule_b_precision is rule_b_hits / rule_b_go_count
+    #" Rule B recall: share of all conversions that came on plays with <=2 yds to go at/past midfield
+    # label="Rule B: short + midfield recall" percent
+    rule_b_recall is rule_b_hits / conversion_count
+    #" Rule B lift: Rule B (<=2 yds, at/past midfield) precision divided by the base conversion rate (above 1 = better than going for it at random)
+    # label="Rule B: short + midfield lift" number="0.00"
+    rule_b_lift is rule_b_precision / conversion_rate
+
+  view:
+    #" Both rules side by side: base rate, precision, recall and lift
+    rule_scorecard is {
+      aggregate:
+        attempt_count, conversion_rate,
+        rule_a_go_count, rule_a_precision, rule_a_recall, rule_a_lift,
+        rule_b_go_count, rule_b_precision, rule_b_recall, rule_b_lift
+    }
+
+    #" Conversion rate by yards to go
+    # bar_chart
+    by_distance is {
+      group_by: distance_bucket
+      aggregate: attempt_count, conversion_rate
+      order_by: distance_bucket
+    }
+
+    #" Rule precision and recall by season
+    rules_by_season is {
+      group_by: season_label
+      aggregate: attempt_count, conversion_rate, rule_a_precision, rule_a_recall, rule_a_lift, rule_b_precision, rule_b_recall, rule_b_lift
+      order_by: season_label
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard menus (givens). Applied in each dashboard's where:, not here.
+// ---------------------------------------------------------------------------
+
+given:
+  # label="Team (offense)" control=select suggest { query=team_suggest dimension=offense }
+  TEAM :: filter<string> is f''
+  # label="Play type" control=multiselect suggest { query=play_type_suggest dimension=play_type }
+  PLAY_TYPE :: filter<string> is f'pass, run'
+  # label="Season" range_min=2020 range_max=2024 suggest { query=season_suggest dimension=season }
+  SEASON :: filter<number> is f'[2020 to 2024]'
+
+#" Team menu options; narrows to teams that ran the picked play types in the picked seasons
+query: team_suggest is all_plays -> {
+  where:
+    offense is not null,
+    play_type ~ $PLAY_TYPE,
+    season ~ $SEASON
+  group_by: offense
+  order_by: offense
+  limit: 500
+}
+
+#" Play-type menu options for the picked team and seasons
+query: play_type_suggest is all_plays -> {
+  where:
+    play_type is not null,
+    offense ~ $TEAM,
+    season ~ $SEASON
+  group_by: play_type
+  order_by: play_type
+  limit: 500
+}
+
+#" Season menu options for the picked team and play types
+query: season_suggest is all_plays -> {
+  where:
+    offense ~ $TEAM,
+    play_type ~ $PLAY_TYPE
+  group_by: season
+  order_by: season
+  limit: 500
+}

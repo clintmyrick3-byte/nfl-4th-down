@@ -1,0 +1,10 @@
+##! experimental.givens
+import "../nfl.malloy"               // bare import: brings the givens (menus) into scope
+import "fourth_down_queries.malloy"  // the shared queries
+
+// Key view, version 1 of 3: Vega-Lite (<VegaChart>). Same query and menus as
+// rules_react and rules_plotly: rules_precision_by_season in fourth_down_queries.malloy.
+
+#" Rule A vs Rule B precision by season, drawn with Vega-Lite.
+# artifact { title="Rule A vs B precision by season (Vega-Lite)" }
+query: rules_vega is rules_precision_by_season

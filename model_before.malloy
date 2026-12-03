@@ -1,0 +1,177 @@
+##! experimental.givens
+
+// NFL play-by-play semantic model (nflverse, 2020-2024).
+// Extracted from semantic_model.malloynb.
+//
+// all_plays  - every play (scrimmage + special teams), with the model's
+//              dimensions, measures and views. The dashboards run on this
+//              so the play-type menu can reach punts, kickoffs, etc.
+// plays      - the notebook's model: scrimmage plays only (pass + run).
+// plays_x    - plays plus the exploration dimensions (wind, score state).
+
+#" Every NFL play 2020-2024 (scrimmage and special teams) from nflverse; one row per play.
+#(agent) Grain: one play. Filter play_type to 'pass'/'run' (or use `plays`) for offensive efficiency questions.
+source: all_plays is duckdb.table('docs/nfl_plays.parquet') extend {
+  rename:
+    #" Team with the ball
+    offense is posteam
+    #" Team on defense
+    defense is defteam
+
+  dimension:
+    is_pass is play_type = 'pass'
+    is_scrimmage is play_type = 'pass' or play_type = 'run'
+    #" Big play = a pass of 20+ yards or a run of 10+ yards
+    is_explosive is (play_type = 'pass' and yards_gained >= 20) or (play_type = 'run' and yards_gained >= 10)
+    #" Ball snapped at or inside the opponent's 20-yard line
+    is_red_zone is yardline_100 <= 20
+    formation is pick 'Shotgun' when shotgun = 1 else 'Under center'
+    #" Where the ball was snapped, by yards from the opponent's end zone
+    field_zone is
+      pick '1 Red zone (1-20)' when yardline_100 <= 20
+      pick '2 Opponent side (21-50)' when yardline_100 <= 50
+      pick '3 Own side (51-80)' when yardline_100 <= 80
+      else '4 Backed up (81-99)'
+    season_label is season::string
+
+  measure:
+    # label="Plays" number="#,##0"
+    play_count is count()
+    # label="Total yards" number="#,##0"
+    total_yards is yards_gained.sum()
+    # label="Yards per play" number="0.00"
+    yards_per_play is yards_gained.avg()
+    #" Expected points added per play. Above 0 = the play helped the offense score.
+    # label="EPA per play" number="0.000"
+    epa_per_play is epa.avg()
+    #" Share of plays nflverse marks as a success (positive EPA)
+    # label="Success rate" percent
+    success_rate is success.avg()
+    # label="Touchdowns" number="#,##0"
+    touchdowns is touchdown.sum()
+    # label="Pass plays" number="#,##0"
+    pass_count is count() { where: is_pass }
+    #" Share of scrimmage plays (pass + run) that were passes
+    # label="Pass rate" percent
+    pass_rate is pass_count / count() { where: is_scrimmage }
+    # label="Big plays" number="#,##0"
+    explosive_count is count() { where: is_explosive }
+    # label="Big-play rate" percent
+    pct_explosive is explosive_count / play_count
+    # label="Red-zone plays" number="#,##0"
+    red_zone_plays is count() { where: is_red_zone }
+    # label="Red-zone TDs" number="#,##0"
+    red_zone_tds is touchdown.sum() { where: is_red_zone }
+    # label="Red-zone TD rate" percent
+    red_zone_td_rate is red_zone_tds / red_zone_plays
+
+  view:
+    # bar_chart
+    by_offense is {
+      group_by: offense
+      aggregate: epa_per_play
+      order_by: epa_per_play desc
+      limit: 10
+    }
+
+    # line_chart
+    by_season is {
+      group_by: season_label
+      aggregate: pass_rate
+      order_by: season_label
+    }
+
+    # bar_chart
+    by_field_zone is {
+      group_by: field_zone
+      aggregate: epa_per_play
+      order_by: field_zone
+    }
+
+    # bar_chart
+    by_down is {
+      where: down is not null
+      group_by: down
+      aggregate: pass_rate
+      order_by: down
+    }
+
+    by_formation is {
+      group_by: formation
+      aggregate: play_count, epa_per_play, success_rate, pct_explosive
+      order_by: formation
+    }
+
+    #" Team report card: key numbers plus season trend and field position, nested
+    team_report is {
+      group_by: offense
+      aggregate: play_count, epa_per_play, success_rate, pct_explosive, red_zone_td_rate
+      nest: by_season, by_field_zone
+    }
+}
+
+#" NFL scrimmage plays (passes and runs) 2020-2024: offensive efficiency, pass rate, big plays, red zone.
+#(agent) Grain: one scrimmage play. Prefer epa_per_play for efficiency; pass_rate for run/pass lean.
+source: plays is all_plays extend {
+  where: play_type = 'pass' or play_type = 'run'
+}
+
+#" Scrimmage plays plus game-situation buckets (wind, score margin).
+source: plays_x is plays extend {
+  dimension:
+    #" Wind speed at kickoff, in mph
+    wind_level is
+      pick '0 Dome / no reading' when wind is null
+      pick '1 Calm (0-9 mph)' when wind < 10
+      pick '2 Breezy (10-19 mph)' when wind < 20
+      else '3 Windy (20+ mph)'
+    #" Offense's score minus defense's score before the snap
+    score_state is
+      pick '1 Down 9+' when posteam_score - defteam_score <= -9
+      pick '2 Down 1-8' when posteam_score - defteam_score < 0
+      pick '3 Tied' when posteam_score - defteam_score = 0
+      pick '4 Up 1-8' when posteam_score - defteam_score <= 8
+      else '5 Up 9+'
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard menus (givens). Applied in each dashboard's where:, not here.
+// ---------------------------------------------------------------------------
+
+given:
+  # label="Team (offense)" control=select suggest { query=team_suggest dimension=offense }
+  TEAM :: filter<string> is f''
+  # label="Play type" control=multiselect suggest { query=play_type_suggest dimension=play_type }
+  PLAY_TYPE :: filter<string> is f'pass, run'
+  # label="Season" range_min=2020 range_max=2024 suggest { query=season_suggest dimension=season }
+  SEASON :: filter<number> is f'[2020 to 2024]'
+
+// Team list narrows to teams that ran the picked play types (and seasons).
+query: team_suggest is all_plays -> {
+  where:
+    offense is not null,
+    play_type ~ $PLAY_TYPE,
+    season ~ $SEASON
+  group_by: offense
+  order_by: offense
+  limit: 500
+}
+
+query: play_type_suggest is all_plays -> {
+  where:
+    play_type is not null,
+    offense ~ $TEAM,
+    season ~ $SEASON
+  group_by: play_type
+  order_by: play_type
+  limit: 500
+}
+
+query: season_suggest is all_plays -> {
+  where:
+    offense ~ $TEAM,
+    play_type ~ $PLAY_TYPE
+  group_by: season
+  order_by: season
+  limit: 500
+}

@@ -1,0 +1,50 @@
+##! experimental.givens
+import "../nfl.malloy"
+
+#" How NFL offenses balance run and pass, how efficient they are per play, and how that has moved by season (2020-2024).
+# artifact { title="NFL Offense Overview" } dashboard { columns=6 }
+query: overview is all_plays -> {
+  where:
+    offense ~ $TEAM,
+    play_type ~ $PLAY_TYPE,
+    season ~ $SEASON
+
+  # colspan=2
+  aggregate:
+    play_count
+    yards_per_play
+    epa_per_play
+    success_rate
+    pass_rate
+    pct_explosive
+
+  # colspan=3
+  nest:
+    // Q1: which teams lean on the run vs the pass?
+    # break
+    # bar_chart { x=offense y=pass_rate }
+    # label="Pass rate by team (share of scrimmage plays that are passes)"
+    pass_lean_by_team is {
+      group_by: offense
+      aggregate: pass_rate
+      order_by: pass_rate desc
+    }
+
+    // Q2: how efficient is each team per play? (model view by_offense, all teams)
+    # bar_chart { x=offense y=epa_per_play }
+    # label="EPA per play by team"
+    team_efficiency is by_offense + { limit: 32 }
+
+    // Q3: how has that changed by season? (model view by_season = pass rate)
+    # line_chart { x=season_label y=pass_rate }
+    # label="Pass rate by season"
+    pass_rate_by_season is by_season
+
+    # line_chart { x=season_label y=epa_per_play }
+    # label="EPA per play by season"
+    epa_by_season is {
+      group_by: season_label
+      aggregate: epa_per_play
+      order_by: season_label
+    }
+}

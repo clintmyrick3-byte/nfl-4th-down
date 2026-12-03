@@ -1,0 +1,10 @@
+##! experimental.givens
+import "../nfl.malloy"               // bare import: brings the givens (menus) into scope
+import "fourth_down_queries.malloy"  // the shared queries
+
+// Step 5 main dashboard. Layout and charts live in fourth_down_eval.jsx;
+// every query (and its givens) lives in fourth_down_queries.malloy.
+
+#" How well two simple go-for-it rules pick the 4th-down attempts that convert: precision, recall and lift with n, then where each rule wins or struggles by yards to go and by season.
+# artifact { title="4th Down Model Evaluation" }
+query: fourth_down_eval is rule_scorecard_q

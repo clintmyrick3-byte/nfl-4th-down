@@ -1,0 +1,19 @@
+{
+  "name": "my-dashboard",
+  "version": "1.0.0",
+  "description": "A Malloy dashboard I built on top of my semantic model (`semantic_model.malloynb`) using malloyyo.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "plotly.js-dist-min": "^4.3.1"
+  }
+}

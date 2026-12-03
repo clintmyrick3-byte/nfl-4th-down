@@ -1,0 +1,52 @@
+##! experimental.givens
+import "../nfl.malloy"
+
+// Shared 4th-down queries for the Step 5 dashboards.
+// No `# artifact` tag, so this file is an include, not a dashboard.
+// fourth_down_eval, rules_vega, rules_react and rules_plotly all import it,
+// so every view runs the exact same query with the same three givens.
+//
+// fourth_downs already keeps only 4th-down pass/run plays (go-for-it attempts).
+
+#" Rule A vs Rule B scorecard: go calls (n), precision, recall and lift, plus the base rate
+query: rule_scorecard_q is fourth_downs -> {
+  where:
+    offense ~ $TEAM,
+    play_type ~ $PLAY_TYPE,
+    season ~ $SEASON
+  aggregate:
+    attempt_count, conversion_count, conversion_rate,
+    rule_a_go_count, rule_a_hits, rule_a_precision, rule_a_recall, rule_a_lift,
+    rule_b_go_count, rule_b_hits, rule_b_precision, rule_b_recall, rule_b_lift
+}
+
+#" Conversions by yards to go, and how many of them each rule called
+query: rules_by_distance_q is fourth_downs -> {
+  where:
+    offense ~ $TEAM,
+    play_type ~ $PLAY_TYPE,
+    season ~ $SEASON
+  group_by:
+    distance_bucket
+    to_go is substr(distance_bucket, 10)
+  aggregate:
+    attempt_count, conversion_count, conversion_rate,
+    rule_a_go_count, rule_a_hits,
+    rule_b_go_count, rule_b_hits
+  order_by: distance_bucket
+}
+
+#" Rule A vs Rule B precision by season, with n (go calls) and the A-minus-B gap
+query: rules_precision_by_season is fourth_downs -> {
+  where:
+    offense ~ $TEAM,
+    play_type ~ $PLAY_TYPE,
+    season ~ $SEASON
+  group_by: season_label
+  aggregate:
+    attempt_count, conversion_rate,
+    rule_a_go_count, rule_a_hits, rule_a_precision,
+    rule_b_go_count, rule_b_hits, rule_b_precision
+    a_minus_b is rule_a_precision - rule_b_precision
+  order_by: season_label
+}

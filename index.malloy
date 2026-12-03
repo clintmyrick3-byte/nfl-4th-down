@@ -1,0 +1,6 @@
+##! experimental { givens access_modifiers }
+##" NFL play-by-play from nflverse, 2020-2024 seasons (playoffs included): one row per scrimmage or special-teams play, with EPA, success, yards, run/pass mix and 4th-down go-for-it decisions by team and season.
+
+// The published query surface. plays_x (the notebook's wind / score-state
+// exploration) stays in nfl.malloy but is not exported: it duplicates `plays`.
+import { all_plays, plays, fourth_downs } from "nfl.malloy"
