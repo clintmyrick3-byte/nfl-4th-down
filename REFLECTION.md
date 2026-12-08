@@ -53,10 +53,9 @@ All three versions draw the same query with the same menus, and their tooltips s
 ### A/B feedback and what I changed
 Two testers tried the site: an avid NFL fan and an Eagles fan. The NFL fan liked the amount of information and how easy the site was to navigate. The Eagles fan asked me to change the site title from "my-dashboard" and was impressed by how much you can view. Both preferred the React version because it looked cleaner.
 
-I made three changes:
+I made two changes:
 - **Title:** I renamed the home page to "NFL Offenses" and added a build script, so the title can't fall back to the folder name again.
 - **Season chart:** I switched the main dashboard's season chart to the React version.
-- **Loading text:** some titles briefly said "No 4th-down go-for-it attempts match these filters" while data was still loading. They now say "Loading...".
 
 ### My own design improvement
-I kept seasons and yards-to-go in natural order instead of sorting by value, because people read those axes in order. Next, I would add a small-sample warning: when a rule has fewer than 30 go calls in a season, the bar fades and gets a "small sample" label. The Eagles view shows why: Rule B "won" 2022 on 15 plays, and a reader could take that as a real result.
+The testers didn't ask for this one. The main dashboard's action titles are written from the data, so before any data arrived they briefly said "No 4th-down go-for-it attempts match these filters". For a second or two, the page looked broken or empty. Each title now says "Loading..." until its query returns, and the three key views use the same wording. I also kept seasons and yards-to-go in natural order instead of sorting by value, because people read those axes in order.

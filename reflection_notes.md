@@ -38,4 +38,6 @@ React (reason: cleanest visually)
 ## Step 6: changes made from the feedback
 - Renamed the site's home page title from "my-dashboard" to "NFL Offenses" (Tester 2). Cause: the bundle was built without `--title`, so it fell back to the folder name. Added `npm run build` so the title is always passed.
 - Switched the main dashboard's season chart from Vega-Lite to the React chart (both testers).
-- The main dashboard's titles now say "Loading..." while data loads, instead of briefly showing "No 4th-down go-for-it attempts match these filters".
+
+## Design improvement of my own (not from testers)
+- The main dashboard's titles now say "Loading..." while data loads. Before, they briefly showed "No 4th-down go-for-it attempts match these filters", which made the page look broken until the data arrived.
