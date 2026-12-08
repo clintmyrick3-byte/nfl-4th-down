@@ -7,7 +7,9 @@
     "doc": "docs"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "malloyyo dashboard bundle --out docs --title \"NFL Offenses\" --no-serve && powershell -ExecutionPolicy Bypass -File scripts/fix-bundle-paths.ps1",
+    "dev": "malloyyo dashboard dev",
+    "lint": "malloyyo lint"
   },
   "keywords": [],
   "author": "",

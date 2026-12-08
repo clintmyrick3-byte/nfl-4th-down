@@ -29,3 +29,13 @@ Use Rule A, but widen it to about 5 yards or less to go. Teams convert 50.8% of 
 
 ## Visualization pick
 React (reason: cleanest visually)
+
+## Step 6: tester feedback
+- Tester 1 (avid NFL fan): enjoyed the wealth of information and how easy it was to navigate.
+- Tester 2 (big Eagles fan): advised changing the title from my-dashboard and was impressed by how much information you can view.
+- Both preferred the React version (visually cleaner).
+
+## Step 6: changes made from the feedback
+- Renamed the site's home page title from "my-dashboard" to "NFL Offenses" (Tester 2). Cause: the bundle was built without `--title`, so it fell back to the folder name. Added `npm run build` so the title is always passed.
+- Switched the main dashboard's season chart from Vega-Lite to the React chart (both testers).
+- The main dashboard's titles now say "Loading..." while data loads, instead of briefly showing "No 4th-down go-for-it attempts match these filters".

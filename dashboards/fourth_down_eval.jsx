@@ -1,5 +1,6 @@
 import React from "react";
 import { useQuery, VegaChart } from "@malloyyo/dashboard";
+import { SeasonChart } from "./lib/season_chart.jsx";
 import {
   ACCENT, GRAY, LIGHT, INK, MUTED, RULES,
   RuleControls, Legend, card, page, h1, h2, sub,
@@ -145,6 +146,12 @@ const distanceSpec = {
 };
 
 // ── page ───────────────────────────────────────────────────────────────
+// While a query has not returned yet, say so instead of computing an
+// action title from empty rows ("No 4th-down attempts match…").
+function titleOrLoading(q, make) {
+  return q.loading && !q.rows?.length ? "Loading..." : make();
+}
+
 export default function Dashboard({ dashboard, givens }) {
   const score = useQuery({ query: "rule_scorecard_q", givens });
   const dist = useQuery({ query: "rules_by_distance_q", givens });
@@ -163,7 +170,7 @@ export default function Dashboard({ dashboard, givens }) {
       <RuleControls />
       {err && <pre style={{ color: "crimson", whiteSpace: "pre-wrap" }}>{String(err)}</pre>}
 
-      <h2 style={{ ...h2, marginTop: 16 }}>{stripTitle(s)}</h2>
+      <h2 style={{ ...h2, marginTop: 16 }}>{titleOrLoading(score, () => stripTitle(s))}</h2>
       <Legend />
       <div style={{ opacity: score.loading ? 0.5 : 1 }}>
         <KpiStrip s={s} />
@@ -171,14 +178,16 @@ export default function Dashboard({ dashboard, givens }) {
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 12, marginTop: 16 }}>
         <div style={card}>
-          <h2 style={h2}>{distanceTitle(dist.rows)}</h2>
+          <h2 style={h2}>{titleOrLoading(dist, () => distanceTitle(dist.rows))}</h2>
           <p style={sub}>Conversions by yards to go, and how many of them each rule said to go for. Hover for precision and n.</p>
           <VegaChart spec={distanceSpec} data={distanceLong(dist.rows)} />
         </div>
         <div style={card}>
-          <h2 style={h2}>{seasonTitle(season.rows)}</h2>
+          <h2 style={h2}>{titleOrLoading(season, () => seasonTitle(season.rows))}</h2>
           <p style={sub}>{SEASON_SUB}</p>
-          <VegaChart spec={seasonSpec} data={seasonLong(season.rows)} />
+          <div style={{ opacity: season.loading ? 0.5 : 1 }}>
+            <SeasonChart data={seasonLong(season.rows)} />
+          </div>
         </div>
       </div>
     </div>

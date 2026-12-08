@@ -65,7 +65,7 @@ export default function Dashboard({ givens }) {
   return (
     <div style={page}>
       <div style={{ fontSize: 12, color: "var(--dash-muted, #6b7280)", marginBottom: 4 }}>Key view · Plotly</div>
-      <h1 style={h1}>{loading && !rows?.length ? "Loading…" : seasonTitle(rows)}</h1>
+      <h1 style={h1}>{loading && !rows?.length ? "Loading..." : seasonTitle(rows)}</h1>
       <p style={sub}>{SEASON_SUB}</p>
       <RuleControls />
       {error && <pre style={{ color: "crimson", whiteSpace: "pre-wrap" }}>{String(error)}</pre>}
