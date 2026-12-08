@@ -1,61 +1,13 @@
-# Reflection: Evaluating 4th-Down Go-For-It Rules
-
-## Part 1: Executive Decision Brief
-
-### Business context and models
-A coaching staff needs a simple rule for when to go for it on 4th down, one a coordinator can apply in seconds. I compared two one-line rules on every 4th-down pass or run from 2020-2024 (3,927 attempts, nflverse data). **Rule A:** go when there is 1 yard or less to go. **Rule B ("short + midfield"):** go when there are 2 yards or less to go and the ball is at or past midfield. Each rule is a yes/no prediction that the play will convert.
-
-### Metrics and why
-I used three metrics. **Precision** is the share of a rule's go calls that converted: when we follow the rule, how often does it work? **Recall** is the share of all conversions the rule called: how many good chances does it leave on the table? **Lift** is precision divided by the 54.5% base rate: does the rule beat going for it at random? I rejected **raw accuracy**. Most go-for-it plays are short, so a rule can look accurate and still miss the conversions that matter.
-
-### Results
-**Overall,** Rule A wins on all three metrics: precision 68.9% vs 66.2%, recall 50.9% vs 50.4%, and lift 1.26x vs 1.21x.
-
-**By season,** Rule A was more precise in all five seasons, by 1.3 to 4.7 points (average +2.8).
-
-**By distance,** the biggest finding is what both rules miss. Neither goes beyond 2 yards, so both miss 704 conversions, 33% of all. Teams converted 50.8% of their 3-5 yard tries (863 attempts), close to the base rate.
-
-**By team,** results get noisy. For Eagles runs, Rule B won 2022 on just 15 go calls.
-
-### Recommendation and impact
-Use Rule A, but widen it to about 5 yards or less to go. On these attempts, the wider rule makes 3,027 go calls and 61.9% of them convert (lift 1.14). It also catches 87.6% of all conversions instead of 50.9%, which is 785 more of the conversions that actually happened over five seasons. Tries from 3-5 yards also averaged positive EPA (+0.33 per attempt), so they helped the offense score.
-
-### Trade-offs and what to monitor
-- **More failed tries.** Precision drops about 7 points (68.9% to 61.9%), and each failure hands the opponent good field position.
-- **Selection bias.** The data only covers plays where teams chose to go for it, so it can't say what would have happened on punts and field goals.
-- **Approximated conversions.** "Converted" means gaining the yards to go or scoring, so first downs by penalty are missed.
-
-I would monitor three things: the conversion rate on 3-5 yard tries each season, EPA per attempt, and per-team sample sizes before acting on any single-team result.
-
-## Part 2: Technical and Design Reflection
-
-### Before/after semantic model
-My first model (`model_before.malloy`) had plays, EPA and success rate, but nothing for 4th downs. The new model (`nfl.malloy`) adds:
-- a `fourth_downs` source
-- a documented `converted` dimension
-- named measures for each rule
-
-Raw columns can't take `#"` docs inside an include, so I described them in `#(agent)` notes instead. I also renamed Rule B's labels to "short + midfield" so no one mistakes it for "4th and 2".
-
-My first AI test was tainted because the same Claude session had written the model, so I redid it in fresh Copilot chats. When asked for the "4th down success rate", Copilot used `success_rate` (positive EPA) with the old model, which is the wrong metric. With the new model it used `fourth_downs` and `conversion_rate`, which is the right one.
-
-### Vega vs React vs Plotly
-All three versions draw the same query with the same menus, and their tooltips show the gap vs the other rule and n.
-
-| | Vega-Lite | React (SVG) | Plotly |
-|---|---|---|---|
-| Code | 21-line page + a shared JSON spec | 22-line page + 85-line chart | 78 lines |
-| Extra download | none (engine ships with the runtime) | none | about 4.7 MB |
-| Tooltips | browser default, plain text | custom and styled | built in and styled |
-| Control over the look | good, through the spec | full | good, but has its own style |
-| Best for | quick standard charts | a polished key view | exploring (zoom, pan) |
-
-### A/B feedback and what I changed
-Two testers tried the site: an avid NFL fan and an Eagles fan. The NFL fan liked the amount of information and how easy the site was to navigate. The Eagles fan asked me to change the site title from "my-dashboard" and was impressed by how much you can view. Both preferred the React version because it looked cleaner.
-
-I made two changes:
-- **Title:** I renamed the home page to "NFL Offenses" and added a build script, so the title can't fall back to the folder name again.
-- **Season chart:** I switched the main dashboard's season chart to the React version.
-
-### My own design improvement
-The testers didn't ask for this one. The main dashboard's action titles are written from the data, so before any data arrived they briefly said "No 4th-down go-for-it attempts match these filters". For a second or two, the page looked broken or empty. Each title now says "Loading..." until its query returns, and the three key views use the same wording. I also kept seasons and yards-to-go in natural order instead of sorting by value, because people read those axes in order.
+Decision Brief & Reflection
+Part 1: Executive Decision
+This dashboard is designed for an NFL offensive coordinator and when to decide to go for it on 4th down.  I took two rules on 3,927 real 4th-down tries from 2020-2024:
+    Rule A – go for it with 1 yard or less to go
+    Rule B – go for it with 2 yards or less, at or past midfield
+Metrics: I used precision (when the rule says go, how often the team converts), recall (how many of all conversions the rule called), and lift (how much better it does than random).  I removed raw accuracy because a rule can look accurate while still missing the conversions that matter.
+Results: Rule A wins on all three metrics: precision 68.9% vs 66.2%, recall 50.9% vs 50.4%, and lift 1.26x vs 1.21x. It also wins in all 5 seasons examined, by 2.8 points on average.  Neither rule goes past 2 yards however so both miss 704 conversions, a third of the total.
+Recommendation: Use Rule A, widened to 5 yards or less. Teams convert 50.8% of the time on 4th and 3-5 yards, but only 35.7% at 6-10 yards. The wider rule would catch 87.6% of conversions (785 more). The trade off is that precision then drops to 61.9% I would monitor success on 4th and 3-5 yards after rollout.
+Limitation:  The data has no 1st down column, so “converted” means gained by the yards needed or scored. 1st downs by penalty do not show up.
+Part 2: Reflection
+Semantic model: I added named measures, used plain English descriptions and rules, and I hid the raw columns. In a fresh CoPilot chat, my old model answered “4th down success rate” using the wrong column (positive EPA). The new model used conversion rate, which is the correct column.
+Feedback: An ‘avid NFL fan’ and an ‘Eagles fan’ both liked the amount of information available and preferred the React chart.  Because of their feedback, the site was renamed from “my-dashboard” to “NFL Offenses” and switched the main season chart to React.
+My own improvement was that the page used to say “No attempts to match these filters” while it loaded. It looked janky so it was changed to say “Loading…”.
